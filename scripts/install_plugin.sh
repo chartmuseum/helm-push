@@ -1,90 +1,61 @@
-#!/bin/sh -e
+#!/bin/sh
+set -eu
 
-# Copied w/ love from the excellent hypnoglow/helm-s3
-
-# Detect Helm version and use appropriate plugin manifest
-update_plugin_manifest() {
-    # Check for explicit version override (useful in test environments)
-    if [ -n "$HELM_MAJOR_VERSION" ]; then
-        helm_version="$HELM_MAJOR_VERSION"
-    else
-        # Detect from helm binary
-        helm_version=$(helm version --short 2>/dev/null | sed -n 's/v\([0-9]*\).*/\1/p' | head -1)
-    fi
-
-    plugin_dir="${HELM_PLUGIN_DIR:-$(pwd)}"
-
-    # Copy the appropriate manifest for this Helm version
-    if [ "$helm_version" = "4" ] && [ -f "$plugin_dir/testdata/plugin-helm4.yaml" ]; then
-        cp "$plugin_dir/testdata/plugin-helm4.yaml" "$plugin_dir/plugin.yaml"
-    elif [ -f "$plugin_dir/testdata/plugin-helm3.yaml" ]; then
-        cp "$plugin_dir/testdata/plugin-helm3.yaml" "$plugin_dir/plugin.yaml"
-    fi
-}
-
-# Only update manifest if not in development mode
-# In development mode, tests will manage plugin.yaml directly
-if [ -z "${HELM_PUSH_PLUGIN_NO_INSTALL_HOOK}" ]; then
-    update_plugin_manifest
-fi
-
-if [ -n "${HELM_PUSH_PLUGIN_NO_INSTALL_HOOK}" ]; then
+# Local development and acceptance tests provide their own binary and manifest.
+if [ -n "${HELM_PUSH_PLUGIN_NO_INSTALL_HOOK:-}" ]; then
     echo "Development mode: not downloading versioned release."
     exit 0
 fi
 
-version="$(cat plugin.yaml | grep "version" | cut -d '"' -f 2)"
-echo "Downloading and installing helm-push v${version} ..."
-
-url=""
-
-# convert architecture of the target system to a compatible GOARCH value.
-# Otherwise failes to download of the plugin from github, because the provided
-# architecture by `uname -m` is not part of the github release.
-arch=""
-case $(uname -m) in
-  x86_64)
-    arch="amd64"
-    ;;
-  armv6*)
-    arch="armv6"
-    ;;
-  # match every arm processor version like armv7h, armv7l and so on.
-  armv7*)
-    arch="armv7"
-    ;;
-  aarch64 | arm64)
-    arch="arm64"
-    ;;
-  *)
-    echo "Failed to detect target architecture"
+cd "${HELM_PLUGIN_DIR:-$(pwd)}"
+version=$(sed -n 's/^version: "\([^"]*\)"$/\1/p' plugin.yaml)
+if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-aoksys\.[1-9][0-9]*$'; then
+    echo "Expected a pinned downstream release version in plugin.yaml, got: $version" >&2
     exit 1
-    ;;
+fi
+
+major=${HELM_MAJOR_VERSION:-}
+if [ -z "$major" ]; then
+    major=$("${HELM_BIN:-helm}" version --short | sed -n 's/^v\([0-9][0-9]*\).*/\1/p')
+fi
+case "$major" in
+    3|4) ;;
+    *) echo "Unsupported Helm major version: $major" >&2; exit 1 ;;
 esac
 
-
-if [ "$(uname)" = "Darwin" ]; then
-    url="https://github.com/chartmuseum/helm-push/releases/download/v${version}/helm-push_${version}_darwin_${arch}.tar.gz"
-elif [ "$(uname)" = "Linux" ] ; then
-    url="https://github.com/chartmuseum/helm-push/releases/download/v${version}/helm-push_${version}_linux_${arch}.tar.gz"
-else
-    url="https://github.com/chartmuseum/helm-push/releases/download/v${version}/helm-push_${version}_windows_${arch}.tar.gz"
+# Our hardened releases currently publish Linux amd64 and arm64 only.
+if [ "$(uname -s)" != Linux ]; then
+    echo "Downstream release $version supports Linux only." >&2
+    exit 1
 fi
+case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
 
-echo $url
+base="https://github.com/lorenz-werner/helm-push/releases/download/v$version"
+binary="helm-cm-push-linux-$arch"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
 
-mkdir -p "bin"
-mkdir -p "releases/v${version}"
+echo "Installing hardened helm-push $version for Helm $major (linux/$arch)"
+download() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 "$1" -o "$2"
+    else
+        wget -q -O "$2" "$1"
+    fi
+}
+download "$base/$binary" "$work/$binary"
+download "$base/checksums.txt" "$work/checksums.txt"
+# Require exactly one checksum for the requested binary; fail closed.
+awk -v n="$binary" '$2 == n || $2 == "*" n { print; count++ } END { if (count != 1) exit 1 }' \
+    "$work/checksums.txt" > "$work/selected"
+(cd "$work" && sha256sum -c selected)
 
-# Download with curl if possible.
-if [ -x "$(which curl 2>/dev/null)" ]; then
-    curl -sSL "${url}" -o "releases/v${version}.tar.gz"
-else
-    wget -q "${url}" -O "releases/v${version}.tar.gz"
-fi
-tar xzf "releases/v${version}.tar.gz" -C "releases/v${version}"
-mv "releases/v${version}/bin/helm-cm-push" "bin/helm-cm-push" || \
-    mv "releases/v${version}/bin/helm-cm-push.exe" "bin/helm-cm-push"
-
-# Update manifest for the detected Helm version
-update_plugin_manifest
+sed "s/^version: .*/version: \"$version\"/" "testdata/plugin-helm$major.yaml" > "$work/plugin.yaml"
+mkdir -p bin
+install -m 0755 "$work/$binary" bin/helm-cm-push
+install -m 0644 "$work/plugin.yaml" plugin.yaml

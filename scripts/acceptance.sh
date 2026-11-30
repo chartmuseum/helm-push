@@ -5,6 +5,9 @@ PY_REQUIRES="robotframework==4.1.1"
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 cd $DIR/../
 
+# Exercise repository-based downstream installation without network dependencies.
+sh scripts/test_downstream_install.sh
+
 if [ "$(uname)" == "Darwin" ]; then
     PLATFORM="darwin"
 else
