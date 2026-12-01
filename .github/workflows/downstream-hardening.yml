@@ -19,7 +19,7 @@ env:
 
 jobs:
   resolve:
-    if: github.repository == 'lorenz-werner/helm-push' && github.ref == 'refs/heads/hardening/aoksys'
+    if: github.repository == 'aoksys-platform-engineering/helm-push' && github.ref == 'refs/heads/hardening/aoksys'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -107,7 +107,7 @@ jobs:
         id: commit
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == lorenz-werner/helm-push ]]
+          [[ "$GITHUB_REPOSITORY" == aoksys-platform-engineering/helm-push ]]
           [[ "$GITHUB_REF" == refs/heads/hardening/aoksys ]]
           [[ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" == "$GITHUB_SHA" ]]
           cp "$RUNNER_TEMP/validated/go.mod" "$RUNNER_TEMP/validated/go.sum" .

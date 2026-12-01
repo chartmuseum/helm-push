@@ -21,7 +21,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 case "$url" in
-    "https://github.com/lorenz-werner/helm-push/releases/download/v$TEST_VERSION/"*) ;;
+    "https://github.com/aoksys-platform-engineering/helm-push/releases/download/v$TEST_VERSION/"*) ;;
     *) echo "Unexpected release URL: $url" >&2; exit 1 ;;
 esac
 cp "$TEST_ASSETS/${url##*/}" "$output"

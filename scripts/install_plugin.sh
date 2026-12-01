@@ -34,7 +34,7 @@ case "$(uname -m)" in
     *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
-base="https://github.com/lorenz-werner/helm-push/releases/download/v$version"
+base="https://github.com/aoksys-platform-engineering/helm-push/releases/download/v$version"
 binary="helm-cm-push-linux-$arch"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
